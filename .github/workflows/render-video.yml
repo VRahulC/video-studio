@@ -20,9 +20,13 @@ on:
         required: true
         default: "en"
       character_desc:
-        description: "Main animated character look"
+        description: "Main animated hero look"
         required: true
-        default: "a cute cheerful little boy with curly hair, big eyes, and a bright yellow hoodie"
+        default: "a cute cheerful 6-year-old boy named Leo with big expressive eyes, a red cap, and a bright yellow hoodie"
+      sidekick_desc:
+        description: "Sidekick or funny companion look"
+        required: true
+        default: "a tiny friendly baby bluebird with a bright orange beak and expressive eyes"
       script_text:
         description: "Kids story script"
         required: true
@@ -46,6 +50,7 @@ jobs:
           FORMAT: ${{ inputs.format }}
           LANGUAGE: ${{ inputs.language }}
           CHARACTER_DESC: ${{ inputs.character_desc }}
+          SIDEKICK_DESC: ${{ inputs.sidekick_desc }}
           SCRIPT_TEXT: ${{ inputs.script_text }}
         run: python scripts/build_video.py
       - name: Upload finished video and metadata
