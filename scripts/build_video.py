@@ -70,8 +70,8 @@ VOICE_MAP = {
 
 def get_dimensions(fmt: str):
     if fmt == "horizontal_16_9":
-        return 1920, 1080, 45, 22
-    return 1080, 1920, 165, 20
+        return 1920, 1080, 28, 19
+    return 1080, 1920, 120, 16
 
 
 def llm_text(prompt: str, max_tokens: int = 1400) -> str:
@@ -228,7 +228,7 @@ def build_english_subtitles(audio_path: str, lang: str, english_ref_text: str, d
 
     if english_words:
         srt_lines = []
-        chunk_size = 4
+        chunk_size = 3
         idx = 1
         for i in range(0, len(english_words), chunk_size):
             group = english_words[i : i + chunk_size]
@@ -244,7 +244,7 @@ def build_english_subtitles(audio_path: str, lang: str, english_ref_text: str, d
             return
 
     words = [w for w in re.split(r"\s+", english_ref_text.strip()) if w] or ["Story", "time!"]
-    chunks = [" ".join(words[i : i + 4]) for i in range(0, len(words), 4)]
+    chunks = [" ".join(words[i : i + 3]) for i in range(0, len(words), 3)]
     step = duration_sec / max(1, len(chunks))
     srt_lines = []
     for i, phrase in enumerate(chunks):
@@ -266,7 +266,7 @@ def fallback_chunks(script: str, count: int):
 
 
 def plan_scenes_with_ai(english_script: str, character_desc: str, sidekick_desc: str, num_scenes: int, fmt: str):
-    aspect_hint = "vertical 9:16 portrait framing" if fmt == "vertical_9_16" else "widescreen 16:9 cinematic framing"
+    aspect_hint = "vertical 9:16 portrait framing with generous headroom above characters" if fmt == "vertical_9_16" else "widescreen 16:9 cinematic framing with generous headroom"
     print(f"Planning {num_scenes} high-retention scenes ({aspect_hint})...")
     prompt = (
         "You are a top children's 3D animation director. "
@@ -274,8 +274,8 @@ def plan_scenes_with_ai(english_script: str, character_desc: str, sidekick_desc:
         f"Break the story into {num_scenes} sequential visual shots IN ENGLISH. "
         "Rules:\n"
         "- Shot 1 must have a bold, surprising hook visual.\n"
-        "- Shift character positions, sidekick reactions, and camera angles (close-up emotion vs. wide adventure shot) every shot.\n"
-        "- Keep expressions lively and distinct from the previous shot.\n"
+        "- Shift character positions, sidekick reactions, and camera angles every shot.\n"
+        "- Keep characters well-framed with plenty of headroom and open space near the bottom edge so lower subtitles never cover faces.\n"
         f"Return ONLY a valid JSON array of {num_scenes} English strings. No markdown, no extra text.\n\n"
         f"Story:\n{english_script}"
     )
@@ -344,16 +344,12 @@ def generate_image(prompt: str, out_w: int, out_h: int, out_path: str):
 
 
 def motion_filter(scene_idx: int, frames: int, out_w: int, out_h: int) -> str:
-    mode = scene_idx % 4
+    mode = scene_idx % 2
     base = f"scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h},"
     if mode == 0:
-        zp = f"zoompan=z='min(zoom+0.0014,1.24)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={out_w}x{out_h}:fps=25"
-    elif mode == 1:
-        zp = f"zoompan=z='if(eq(on,1),1.22,max(zoom-0.0014,1.0))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={out_w}x{out_h}:fps=25"
-    elif mode == 2:
-        zp = f"zoompan=z='1.16':x='min((iw-iw/zoom)*(on/{max(1, frames)}),iw-iw/zoom)':y='ih/2-(ih/zoom/2)':d={frames}:s={out_w}x{out_h}:fps=25"
+        zp = f"zoompan=z='min(zoom+0.0008,1.14)':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d={frames}:s={out_w}x{out_h}:fps=25"
     else:
-        zp = f"zoompan=z='1.16':x='max((iw-iw/zoom)*(1-(on/{max(1, frames)})),0)':y='ih/2-(ih/zoom/2)':d={frames}:s={out_w}x{out_h}:fps=25"
+        zp = f"zoompan=z='if(eq(on,1),1.14,max(zoom-0.0008,1.0))':x='(iw-iw/zoom)/2':y='(ih-ih/zoom)/2':d={frames}:s={out_w}x{out_h}:fps=25"
     return base + zp
 
 
@@ -388,7 +384,8 @@ def main():
         visual_prompt = (
             f"3D Pixar and Disney style kids animation still. Hero: {CHARACTER_DESC}. "
             f"Sidekick: {SIDEKICK_DESC}. Shot action & camera: {direction}. "
-            "Expressive faces, lively character movement, bright cheerful colors, "
+            "Medium-wide or medium shot with generous headroom and open ground/floor space at the bottom, "
+            "faces positioned in the upper-middle frame, expressive faces, bright cheerful colors, "
             "soft 3D lighting, clean kid-friendly composition, no text or watermarks."
         )
         generate_image(visual_prompt, out_w, out_h, img_file)
