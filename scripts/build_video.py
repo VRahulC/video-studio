@@ -10,36 +10,62 @@ import requests
 
 ACCOUNT_ID = os.environ.get("CF_ACCOUNT_ID", "").strip()
 API_TOKEN = os.environ.get("CF_API_TOKEN", "").strip()
-DURATION_SEC = max(10, int(os.environ.get("DURATION_SEC", "45") or "45"))
-SCENE_SEC = max(2, int(os.environ.get("SCENE_SEC", "4") or "4"))
+DURATION_SEC = max(10, min(180, int(os.environ.get("DURATION_SEC", "45") or "45")))
+SCENE_SEC = max(3, int(os.environ.get("SCENE_SEC", "5") or "5"))
+MAX_SCENES = 12
 FORMAT_MODE = os.environ.get("FORMAT", "vertical_9_16").strip().lower()
 LANGUAGE = os.environ.get("LANGUAGE", "en").strip().lower()
 SCRIPT_TEXT = os.environ.get("SCRIPT_TEXT", "").strip()
 CHARACTER_DESC = (
     os.environ.get(
         "CHARACTER_DESC",
-        "a cute curious 6-year-old boy named Leo with big expressive eyes, a red cap, and a bright yellow hoodie",
+        "Aarav, a curious and brave 12-year-old boy with expressive eyes, wearing a casual adventure hoodie",
     ).strip()
-    or "a cute curious 6-year-old boy named Leo with big expressive eyes, a red cap, and a bright yellow hoodie"
+    or "Aarav, a curious and brave 12-year-old boy with expressive eyes, wearing a casual adventure hoodie"
 )
 SIDEKICK_DESC = (
     os.environ.get(
         "SIDEKICK_DESC",
-        "a tiny friendly baby bluebird with a bright orange beak and expressive eyes",
+        "a mysterious antique carved wooden box with a hidden sliding drawer and grandfather's warm presence",
     ).strip()
-    or "a tiny friendly baby bluebird with a bright orange beak and expressive eyes"
+    or "a mysterious antique carved wooden box with a hidden sliding drawer and grandfather's warm presence"
 )
 
+
+def log(msg: str):
+    print(msg, flush=True)
+
+
 if not ACCOUNT_ID or not API_TOKEN:
-    print("ERROR: Missing CF_ACCOUNT_ID or CF_API_TOKEN environment variables.", file=sys.stderr)
+    print("ERROR: Missing CF_ACCOUNT_ID or CF_API_TOKEN environment variables.", file=sys.stderr, flush=True)
     sys.exit(1)
 
-if not SCRIPT_TEXT:
-    SCRIPT_TEXT = (
-        "Leo and Pip spot three glowing doors in a treehouse: a cookie door, a bouncy jelly door, "
-        "and a windy slide door. Which door reaches the roof fastest? Wait—there's a funny zig-zag twist! "
-        "Tell us your guess in the comments!"
-    )
+
+def clean_story_input(raw: str) -> str:
+    if not raw:
+        return (
+            "Every night at 11:11 PM, 12-year-old Aarav hears a soft click from his grandfather's "
+            "keyless wooden box. One stormy night, a tiny drawer slides out with a clue. Over seven "
+            "nights, clues lead to an old photo and a diary of family adventures. What treasure would "
+            "you hope to find inside? Tell us in the comments!"
+        )
+    # Remove emojis and decorative section headers while keeping story sentences
+    no_emoji = re.sub(r"[\U00010000-\U0010ffff]", "", raw)
+    lines = []
+    for line in no_emoji.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if s.lower().startswith(("main lead", "side characters")):
+            continue
+        if s.startswith("- "):
+            continue
+        lines.append(s)
+    cleaned = " ".join(lines).strip()
+    return cleaned if cleaned else no_emoji.strip()
+
+
+SCRIPT_TEXT = clean_story_input(SCRIPT_TEXT)
 
 HEADERS = {"Authorization": f"Bearer {API_TOKEN}"}
 BASE_URL = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}/ai/run"
@@ -75,16 +101,16 @@ def get_dimensions(fmt: str):
     return 1080, 1920, 120, 16
 
 
-def llm_text(prompt: str, max_tokens: int = 1400) -> str:
+def llm_text(prompt: str, max_tokens: int = 1000) -> str:
     try:
         resp = requests.post(
             f"{BASE_URL}/@cf/meta/llama-3.1-8b-instruct",
             headers=HEADERS,
             json={"prompt": prompt, "max_tokens": max_tokens},
-            timeout=120,
+            timeout=75,
         )
         if not resp.ok:
-            print(f"LLM HTTP {resp.status_code}: {resp.text[:250]}")
+            log(f"LLM HTTP {resp.status_code}: {resp.text[:200]}")
             return ""
         data = resp.json()
         result = data.get("result", {})
@@ -92,31 +118,30 @@ def llm_text(prompt: str, max_tokens: int = 1400) -> str:
             return str(result.get("response", "") or "").strip()
         return str(result or "").strip()
     except Exception as exc:
-        print(f"LLM call warning: {exc}")
+        log(f"LLM call warning: {exc}")
         return ""
 
 
 def polish_scripts_for_retention(raw_script: str, lang: str, duration_sec: int):
-    print("STEP 1: Preparing story scripts...")
+    log("STEP 1: Preparing story scripts...")
     lang_label = LANG_NAMES.get(lang, "English")
+    short_story = raw_script[:1400]
     pacing_note = (
         "Keep it snappy with a 3-second hook, one easy-sounding yet zig-zag puzzled twist, and a quick question at the end."
         if duration_sec <= 75
-        else "Build a full story arc (Hook -> Fun Problem -> Easy-Yet-Zig-Zag Puzzle Twist -> Warm Takeaway + Viewer Question)."
+        else "Build a clear story arc (Hook -> Mystery Clue -> Easy-Yet-Zig-Zag Puzzle Twist -> Warm Family Takeaway + Viewer Question)."
     )
 
     english_script = llm_text(
         "You are a top kids animation writer. Rewrite the story below into lively, easy-to-follow "
         f"spoken English for kids. {pacing_note}\n"
-        "Include:\n"
-        "- Playful sound/action cues in words (like 'Whoosh!', 'Boing!', 'Tap, tap!').\n"
-        "- An 'easy but zig-zag puzzled' moment: ask an easy-sounding question, add a funny twist or curveball "
-        "so it isn't obvious, and invite viewers to comment their guess.\n"
-        f"Return ONLY the English story text:\n\n{raw_script}",
-        max_tokens=1500,
+        "Include playful sound cues (like 'Click!', 'Whoosh!', 'Tap, tap!') and a fun zig-zag puzzle twist "
+        "inviting viewers to comment their guess. No emojis or bullet symbols.\n"
+        f"Return ONLY the English story text:\n\n{short_story}",
+        max_tokens=900,
     )
     if not english_script:
-        english_script = raw_script
+        english_script = short_story
 
     if lang == "en":
         return english_script, english_script
@@ -124,11 +149,11 @@ def polish_scripts_for_retention(raw_script: str, lang: str, duration_sec: int):
     narration_script = llm_text(
         f"Translate and adapt this kids story into lively, natural, expressive {lang_label} "
         "for a children's voiceover narrator. Keep the excitement, sound cues, zig-zag puzzle twist, "
-        f"and ending question natural in {lang_label}. Return ONLY the {lang_label} text:\n\n{english_script}",
-        max_tokens=1600,
+        f"and ending question natural in {lang_label}. No emojis. Return ONLY the {lang_label} text:\n\n{english_script[:1400]}",
+        max_tokens=1000,
     )
     if not narration_script:
-        narration_script = raw_script
+        narration_script = english_script
 
     return narration_script, english_script
 
@@ -140,8 +165,9 @@ async def _save_edge_tts_async(text: str, voice: str, out_path: str):
     await communicate.save(out_path)
 
 
-def generate_audio(narration_text: str, lang: str, out_path: str):
-    print("STEP 2: Generating voiceover...")
+def generate_audio(narration_text: str, lang: str, duration_sec: int, out_path: str):
+    log("STEP 2: Generating voiceover...")
+    spoken_clean = re.sub(r"[\U00010000-\U0010ffff*#]", "", narration_text).strip() or narration_text
     primary_voice = VOICE_MAP.get(lang, "en-IN-NeerjaNeural")
     fallback_voices = [primary_voice, "en-IN-NeerjaNeural", "en-US-AriaNeural"]
     seen = set()
@@ -150,20 +176,30 @@ def generate_audio(narration_text: str, lang: str, out_path: str):
         if voice in seen:
             continue
         seen.add(voice)
-        print(f"Trying voice ({voice})...")
+        log(f"Trying edge-tts voice ({voice})...")
         try:
-            asyncio.run(_save_edge_tts_async(narration_text, voice, out_path))
+            asyncio.run(asyncio.wait_for(_save_edge_tts_async(spoken_clean, voice, out_path), timeout=40))
             if os.path.exists(out_path) and os.path.getsize(out_path) > 0:
-                print("Voiceover generated successfully.")
+                log("Voiceover generated successfully.")
                 return
         except Exception as exc:
-            print(f"Voice {voice} error: {exc}")
+            log(f"Voice {voice} error: {exc}")
 
-    raise RuntimeError("Could not generate voiceover audio with edge-tts.")
+    log("edge-tts fallback: generating silent audio track so build completes.")
+    subprocess.run(
+        [
+            "ffmpeg", "-y",
+            "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono",
+            "-t", str(duration_sec),
+            "-c:a", "libmp3lame", "-b:a", "128k",
+            out_path,
+        ],
+        check=True,
+    )
 
 
 def mix_background_music(voice_path: str, music_path: str, mixed_out_path: str):
-    print("STEP 3: Preparing final audio track...")
+    log("STEP 3: Preparing final audio track...")
     if os.path.exists(music_path) and os.path.getsize(music_path) > 0:
         try:
             subprocess.run(
@@ -182,7 +218,7 @@ def mix_background_music(voice_path: str, music_path: str, mixed_out_path: str):
             if os.path.exists(mixed_out_path) and os.path.getsize(mixed_out_path) > 0:
                 return
         except Exception as exc:
-            print(f"Background music mix skipped ({exc}), using voiceover directly.")
+            log(f"Background music mix skipped ({exc}), using voiceover directly.")
 
     subprocess.run(
         ["ffmpeg", "-y", "-i", voice_path, "-c:a", "aac", "-b:a", "192k", mixed_out_path],
@@ -205,7 +241,7 @@ def get_audio_duration(audio_path: str, fallback_sec: int) -> float:
         if val > 0:
             return val
     except Exception as exc:
-        print(f"ffprobe duration fallback ({exc}), using {fallback_sec}s.")
+        log(f"ffprobe duration fallback ({exc}), using {fallback_sec}s.")
     return float(fallback_sec)
 
 
@@ -222,7 +258,7 @@ def format_srt_time(seconds: float) -> str:
 
 
 def build_english_subtitles(audio_path: str, lang: str, english_ref_text: str, duration_sec: float, srt_path: str):
-    print("STEP 4: Generating English-only subtitles...")
+    log("STEP 4: Generating English-only subtitles...")
     english_words = []
     if lang == "en":
         try:
@@ -236,7 +272,7 @@ def build_english_subtitles(audio_path: str, lang: str, english_ref_text: str, d
                 },
                 params={"language": "en"},
                 data=audio_bytes,
-                timeout=120,
+                timeout=75,
             )
             if resp.ok:
                 words_raw = resp.json().get("result", {}).get("words", [])
@@ -246,7 +282,7 @@ def build_english_subtitles(audio_path: str, lang: str, english_ref_text: str, d
                         if isinstance(w, dict) and str(w.get("word", "")).strip()
                     ]
         except Exception as exc:
-            print(f"Whisper skipped ({exc}), using timed English subtitles.")
+            log(f"Whisper skipped ({exc}), using timed English subtitles.")
 
     if english_words:
         srt_lines = []
@@ -254,7 +290,7 @@ def build_english_subtitles(audio_path: str, lang: str, english_ref_text: str, d
         idx = 1
         for i in range(0, len(english_words), chunk_size):
             group = english_words[i : i + chunk_size]
-            phrase = " ".join(str(w["word"]).strip() for w in group)
+            phrase = re.sub(r"[\r\n]+", " ", " ".join(str(w["word"]).strip() for w in group)).strip()
             start_t = float(group[0].get("start", 0.0))
             end_t = max(start_t + 0.4, float(group[-1].get("end", start_t + 1.0)))
             if phrase:
@@ -265,7 +301,8 @@ def build_english_subtitles(audio_path: str, lang: str, english_ref_text: str, d
                 f.write("\n".join(srt_lines))
             return
 
-    words = [w for w in re.split(r"\s+", english_ref_text.strip()) if w] or ["Story", "time!"]
+    clean_ref = re.sub(r"[\U00010000-\U0010ffff*#]", "", english_ref_text)
+    words = [w for w in re.split(r"\s+", clean_ref.strip()) if w] or ["Story", "time!"]
     chunks = [" ".join(words[i : i + 3]) for i in range(0, len(words), 3)]
     step = duration_sec / max(1, len(chunks))
     srt_lines = []
@@ -293,7 +330,7 @@ def plan_scenes_with_ai(english_script: str, character_desc: str, sidekick_desc:
         if fmt == "vertical_9_16"
         else "widescreen 16:9 cinematic framing with generous headroom"
     )
-    print(f"STEP 5: Planning {num_scenes} scenes ({aspect_hint})...")
+    log(f"STEP 5: Planning {num_scenes} scenes ({aspect_hint})...")
     prompt = (
         "You are a top children's 3D animation director. "
         f"Main hero: {character_desc}. Sidekick/buddy: {sidekick_desc}. Framing: {aspect_hint}. "
@@ -303,9 +340,9 @@ def plan_scenes_with_ai(english_script: str, character_desc: str, sidekick_desc:
         "- Shift character positions, sidekick reactions, and camera angles every shot.\n"
         "- Keep characters well-framed with plenty of headroom and open space near the bottom edge so lower subtitles never cover faces.\n"
         f"Return ONLY a valid JSON array of {num_scenes} English strings. No markdown, no extra text.\n\n"
-        f"Story:\n{english_script}"
+        f"Story:\n{english_script[:1200]}"
     )
-    raw = llm_text(prompt, max_tokens=1100)
+    raw = llm_text(prompt, max_tokens=900)
     if raw:
         try:
             match = re.search(r"\[[\s\S]*\]", raw)
@@ -316,12 +353,12 @@ def plan_scenes_with_ai(english_script: str, character_desc: str, sidekick_desc:
                     if len(cleaned) == num_scenes:
                         return cleaned
         except Exception as exc:
-            print(f"Scene JSON parse fallback ({exc}), using story chunks.")
+            log(f"Scene JSON parse fallback ({exc}), using story chunks.")
     return fallback_chunks(english_script, num_scenes)
 
 
 def save_metadata(english_script: str, narration_script: str, fmt: str, lang: str, out_path: str):
-    print("Generating metadata.txt...")
+    log("Generating metadata.txt...")
     format_label = "Shorts / Reels (9:16)" if fmt == "vertical_9_16" else "Long-Form Video (16:9)"
     lang_label = LANG_NAMES.get(lang, "English")
 
@@ -332,13 +369,13 @@ def save_metadata(english_script: str, narration_script: str, fmt: str, lang: st
         "3) One fun 'easy-but-zig-zag puzzled' comment question to spark replies\n"
         "4) 10 relevant hashtags\n"
         "5) One vivid 3D thumbnail prompt with expressive faces and bright colors\n"
-        f"Story:\n{english_script[:1200]}",
-        max_tokens=550,
+        f"Story:\n{english_script[:1000]}",
+        max_tokens=500,
     )
     if not meta:
         meta = (
-            "Titles: Magical 3D Kids Story!\n"
-            "Comment Question: Which choice would you pick after that twist—and why?\n"
+            "Titles: Mystery of the 11:11 Box!\n"
+            "Comment Question: Which clue would surprise you most—and why?\n"
             "#KidsStories #3DAnimation #Shorts #Reels"
         )
 
@@ -353,15 +390,15 @@ def save_metadata(english_script: str, narration_script: str, fmt: str, lang: st
 
 
 def generate_image(prompt: str, out_w: int, out_h: int, out_path: str):
-    print(f"Generating scene for ({out_w}x{out_h}): {prompt[:65]}...")
+    log(f"Generating scene for ({out_w}x{out_h}): {prompt[:65]}...")
     resp = requests.post(
         f"{BASE_URL}/@cf/black-forest-labs/flux-1-schnell",
         headers=HEADERS,
         json={"prompt": prompt, "steps": 4},
-        timeout=120,
+        timeout=90,
     )
     if not resp.ok:
-        raise RuntimeError(f"flux-1-schnell HTTP {resp.status_code}: {resp.text[:300]}")
+        raise RuntimeError(f"flux-1-schnell HTTP {resp.status_code}: {resp.text[:250]}")
     data = resp.json()
     img_b64 = data.get("result", {}).get("image")
     if not img_b64:
@@ -391,20 +428,20 @@ def main():
     out_w, out_h, margin_v, font_size = get_dimensions(FORMAT_MODE)
 
     narration_script, english_script = polish_scripts_for_retention(SCRIPT_TEXT, LANGUAGE, DURATION_SEC)
-    generate_audio(narration_script, LANGUAGE, raw_voice_path)
+    generate_audio(narration_script, LANGUAGE, DURATION_SEC, raw_voice_path)
     mix_background_music(raw_voice_path, music_path, audio_path)
     save_metadata(english_script, narration_script, FORMAT_MODE, LANGUAGE, meta_path)
 
-    actual_duration = get_audio_duration(audio_path, DURATION_SEC)
+    actual_duration = min(float(DURATION_SEC), get_audio_duration(audio_path, DURATION_SEC))
     build_english_subtitles(audio_path, LANGUAGE, english_script, actual_duration, srt_path)
 
-    num_scenes = max(1, math.ceil(actual_duration / SCENE_SEC))
+    num_scenes = max(1, min(MAX_SCENES, math.ceil(actual_duration / SCENE_SEC)))
     per_scene_dur = max(1.0, actual_duration / num_scenes)
     scene_directions = plan_scenes_with_ai(
         english_script, CHARACTER_DESC, SIDEKICK_DESC, num_scenes, FORMAT_MODE
     )
 
-    print("STEP 6: Rendering 3D images and motion clips...")
+    log("STEP 6: Rendering 3D images and motion clips...")
     clip_paths = []
     for idx, direction in enumerate(scene_directions):
         img_file = f"build/scene_{idx:03d}.jpg"
@@ -435,7 +472,7 @@ def main():
         for cp in clip_paths:
             f.write(f"file '{os.path.abspath(cp)}'\n")
 
-    print("STEP 7: Stitching video and burning English white-on-black subtitles...")
+    log("STEP 7: Stitching video and burning English white-on-black subtitles...")
     subtitle_style = (
         f"FontName=DejaVu Sans,FontSize={font_size},Bold=1,"
         f"PrimaryColour=&H00FFFFFF,BackColour=&H80000000,"
@@ -445,14 +482,14 @@ def main():
         [
             "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list,
             "-i", audio_path,
-            "-vf", f"subtitles={srt_path}:force_style='{subtitle_style}'",
+            "-vf", f"subtitles=build/captions.srt:force_style='{subtitle_style}'",
             "-c:v", "libx264", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "192k",
-            "-shortest", "final_video.mp4",
+            "-t", f"{actual_duration:.2f}", "final_video.mp4",
         ],
         check=True,
     )
-    print("Done! final_video.mp4 and build/metadata.txt created.")
+    log("Done! final_video.mp4 and build/metadata.txt created.")
 
 
 if __name__ == "__main__":
