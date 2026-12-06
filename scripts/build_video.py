@@ -37,7 +37,7 @@ def log(msg: str):
 
 
 log(
-    f"Config check: account_set={bool(ACCOUNT_ID)}, token_set={bool(API_TOKEN)}, "
+    f"Starting build_video.py: account_set={bool(ACCOUNT_ID)}, token_set={bool(API_TOKEN)}, "
     f"format={FORMAT_MODE}, lang={LANGUAGE}, duration={DURATION_SEC}s, scene={SCENE_SEC}s"
 )
 
