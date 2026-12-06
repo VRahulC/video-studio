@@ -3,51 +3,55 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Zero-GPU 3–5 Min Video Studio</title>
+  <title>Kids 3D Story Studio</title>
   <style>
     body { font-family: system-ui, sans-serif; max-width: 720px; margin: 32px auto; padding: 0 16px; background: #0f172a; color: #f8fafc; }
     label { display: block; margin-top: 14px; font-weight: 600; }
     input, textarea, button { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #f8fafc; font-size: 15px; }
-    button { background: #16a34a; border: none; font-weight: 700; cursor: pointer; margin-top: 18px; }
+    button { background: #f59e0b; color: #0f172a; border: none; font-weight: 800; cursor: pointer; margin-top: 18px; }
     pre { margin-top: 16px; padding: 14px; border-radius: 8px; background: #020617; white-space: pre-wrap; }
   </style>
 </head>
 <body>
-  <h2>3–5 Minute YouTube Video Generator</h2>
+  <h2>Kids 3D Animated Story Generator</h2>
 
-  <label>GitHub Username / Repo (e.g., ravi-video-studio/video-studio)</label>
-  <input id="repo" placeholder="your-username/video-studio" />
+  <label>GitHub Username / Repo</label>
+  <input id="repo" placeholder="VRahulC/video-studio" />
 
-  <label>GitHub Fine-Grained Token (stays in your browser only)</label>
+  <label>GitHub Fine-Grained Token</label>
   <input id="ghToken" type="password" placeholder="github_pat_..." />
 
-  <label>Target Video Length in Seconds (180 = 3 min, 300 = 5 min)</label>
-  <input id="duration" type="number" value="240" min="60" max="360" />
+  <label>Main Character Description (Keeps your hero looking consistent)</label>
+  <input id="character" value="a cute curious 6-year-old boy named Leo with big expressive eyes, a red cap, and a bright yellow hoodie" />
 
-  <label>Seconds per Scene Image (15s = ~16 images for a 4-min video)</label>
-  <input id="sceneSec" type="number" value="15" min="8" max="30" />
+  <label>Target Video Length in Seconds (e.g., 60 for 1 min, 240 for 4 min)</label>
+  <input id="duration" type="number" value="60" min="20" max="360" />
 
-  <label>Your Video Script (Aim for ~450–700 words for a 3–5 minute voiceover)</label>
-  <textarea id="script" rows="8" placeholder="Paste your narration script here..."></textarea>
+  <label>Seconds per Scene Image (4–5 seconds keeps kids engaged)</label>
+  <input id="sceneSec" type="number" value="5" min="3" max="15" />
 
-  <button onclick="triggerBuild()">Start Cloud Video Build</button>
+  <label>Kids Story Script</label>
+  <textarea id="script" rows="7" placeholder="Write your fun kids story here..."></textarea>
+
+  <button onclick="triggerBuild()">Generate Kids Animated Story</button>
   <pre id="status">Ready.</pre>
 
   <script>
     async function triggerBuild() {
       const repo = document.getElementById("repo").value.trim();
       const token = document.getElementById("ghToken").value.trim();
-      const duration = Number(document.getElementById("duration").value) || 240;
-      const sceneSec = Number(document.getElementById("sceneSec").value) || 15;
+      const character = document.getElementById("character").value.trim();
+      const duration = Number(document.getElementById("duration").value) || 60;
+      const sceneSec = Number(document.getElementById("sceneSec").value) || 5;
       const script = document.getElementById("script").value.trim();
       const status = document.getElementById("status");
 
       if (!repo || !token || !script) {
-        status.textContent = "Please fill in your repo name, GitHub token, and script.";
+        status.textContent = "Please fill in your repo name, GitHub token, and story script.";
         return;
       }
 
-      status.textContent = "Sending build request to GitHub Actions...";
+      status.textContent = "Sending kids story build to GitHub Actions...";
       const res = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/render-video.yml/dispatches`, {
         method: "POST",
         headers: {
@@ -59,14 +63,15 @@
           inputs: {
             duration_sec: String(duration),
             scene_sec: String(sceneSec),
+            character_desc: character,
             script_text: script
           }
         })
       });
 
       status.textContent = res.status === 204
-        ? "Build started! Go to your GitHub repository -> Actions tab -> click the running job -> download 'youtube-video' when the green checkmark appears."
-        : `Error (${res.status}): Double-check your username/repo spelling and token permissions.`;
+        ? "Build started! Check Actions -> Render 3-5 Min Video -> download 'youtube-video' when done."
+        : `Error (${res.status}): Check your repo name and token permissions.`;
     }
   </script>
 </body>
