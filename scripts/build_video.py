@@ -69,10 +69,9 @@ VOICE_MAP = {
 
 
 def get_dimensions(fmt: str):
-    # Returns: gen_w, gen_h, out_w, out_h, margin_v, font_size
     if fmt == "horizontal_16_9":
-        return 1280, 720, 1920, 1080, 45, 22
-    return 768, 1344, 1080, 1920, 165, 20
+        return 1920, 1080, 45, 22
+    return 1080, 1920, 165, 20
 
 
 def llm_text(prompt: str, max_tokens: int = 1400) -> str:
@@ -95,7 +94,6 @@ def llm_text(prompt: str, max_tokens: int = 1400) -> str:
 
 
 def polish_scripts_for_retention(raw_script: str, lang: str, duration_sec: int):
-    """Produces a lively spoken script with a zig-zag puzzle + comment question, plus clean English text."""
     lang_label = LANG_NAMES.get(lang, "English")
     pacing_note = (
         "Keep it snappy with a 3-second hook, one easy-sounding yet zig-zag puzzled twist, and a quick question at the end."
@@ -202,7 +200,6 @@ def format_srt_time(seconds: float) -> str:
 
 
 def build_english_subtitles(audio_path: str, lang: str, english_ref_text: str, duration_sec: float, srt_path: str):
-    """Always writes English-only SRT subtitles so every video has clean English captions."""
     print("Generating English-only subtitles...")
     english_words = []
     if lang == "en":
@@ -329,12 +326,12 @@ def save_metadata(english_script: str, narration_script: str, fmt: str, lang: st
         )
 
 
-def generate_image(prompt: str, width: int, height: int, out_path: str):
-    print(f"Generating scene ({width}x{height}): {prompt[:65]}...")
+def generate_image(prompt: str, out_w: int, out_h: int, out_path: str):
+    print(f"Generating scene for ({out_w}x{out_h}): {prompt[:65]}...")
     resp = requests.post(
         f"{BASE_URL}/@cf/black-forest-labs/flux-1-schnell",
         headers=HEADERS,
-        json={"prompt": prompt, "width": width, "height": height, "steps": 4},
+        json={"prompt": prompt, "steps": 4},
         timeout=120,
     )
     resp.raise_for_status()
@@ -368,7 +365,7 @@ def main():
     meta_path = "build/metadata.txt"
     music_path = "assets/bg_music.mp3"
 
-    img_w, img_h, out_w, out_h, margin_v, font_size = get_dimensions(FORMAT_MODE)
+    out_w, out_h, margin_v, font_size = get_dimensions(FORMAT_MODE)
 
     narration_script, english_script = polish_scripts_for_retention(SCRIPT_TEXT, LANGUAGE, DURATION_SEC)
     generate_audio(narration_script, LANGUAGE, raw_voice_path)
@@ -394,7 +391,7 @@ def main():
             "Expressive faces, lively character movement, bright cheerful colors, "
             "soft 3D lighting, clean kid-friendly composition, no text or watermarks."
         )
-        generate_image(visual_prompt, img_file, img_w, img_h)
+        generate_image(visual_prompt, out_w, out_h, img_file)
 
         frames = max(25, int(round(per_scene_dur * 25)))
         subprocess.run(
