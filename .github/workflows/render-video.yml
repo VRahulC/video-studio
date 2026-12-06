@@ -8,9 +8,13 @@ on:
         required: true
         default: "60"
       scene_sec:
-        description: "Seconds per image (4 or 5 recommended for kids)"
+        description: "Seconds per image"
         required: true
         default: "5"
+      language:
+        description: "Voice language (en, hi, ta, te, kn, ml, bn, mr, gu) - Subtitles stay English"
+        required: true
+        default: "en"
       character_desc:
         description: "Main animated character look"
         required: true
@@ -25,16 +29,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install FFmpeg, fonts, and Python requests
+      - name: Install FFmpeg, fonts, and Python packages
         run: |
-          sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
-          pip install requests
-      - name: Generate voice, subtitles, 3D scenes, and MP4
+          sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-core
+          pip install requests edge-tts
+      - name: Generate voice, English subtitles, 3D scenes, and MP4
         env:
           CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
           DURATION_SEC: ${{ inputs.duration_sec }}
           SCENE_SEC: ${{ inputs.scene_sec }}
+          LANGUAGE: ${{ inputs.language }}
           CHARACTER_DESC: ${{ inputs.character_desc }}
           SCRIPT_TEXT: ${{ inputs.script_text }}
         run: python scripts/build_video.py
