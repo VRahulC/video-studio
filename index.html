@@ -41,8 +41,11 @@
     <option value="gu">Gujarati (ગુજરાતી)</option>
   </select>
 
-  <label>Main Character Description (Keeps your hero looking consistent)</label>
+  <label>Main Hero Description (Keeps your lead character consistent)</label>
   <input id="character" value="a cute curious 6-year-old boy named Leo with big expressive eyes, a red cap, and a bright yellow hoodie" />
+
+  <label>Sidekick / Funny Companion Description</label>
+  <input id="sidekick" value="a tiny friendly baby bluebird with a bright orange beak and expressive eyes" />
 
   <label>Target Video Length in Seconds (e.g., 45 for Short, 240 for 4 min)</label>
   <input id="duration" type="number" value="45" min="15" max="360" />
@@ -116,6 +119,7 @@
       const format = formatSelect.value;
       const language = langSelect.value;
       const character = document.getElementById("character").value.trim();
+      const sidekick = document.getElementById("sidekick").value.trim();
       const duration = Number(document.getElementById("duration").value) || 45;
       const sceneSec = Number(document.getElementById("sceneSec").value) || 4;
       const script = document.getElementById("script").value.trim();
@@ -146,6 +150,7 @@
             format: format,
             language: language,
             character_desc: character,
+            sidekick_desc: sidekick,
             script_text: script
           }
         })
