@@ -8,8 +8,9 @@ import requests
 
 ACCOUNT_ID = os.environ["CF_ACCOUNT_ID"]
 API_TOKEN = os.environ["CF_API_TOKEN"]
-DURATION_SEC = int(os.environ.get("DURATION_SEC", "60"))
-SCENE_SEC = int(os.environ.get("SCENE_SEC", "5"))
+DURATION_SEC = int(os.environ.get("DURATION_SEC", "45"))
+SCENE_SEC = int(os.environ.get("SCENE_SEC", "4"))
+FORMAT_MODE = os.environ.get("FORMAT", "vertical_9_16").strip().lower()
 LANGUAGE = os.environ.get("LANGUAGE", "en").strip().lower()
 SCRIPT_TEXT = os.environ["SCRIPT_TEXT"].strip()
 CHARACTER_DESC = os.environ.get(
@@ -45,6 +46,14 @@ VOICE_MAP = {
 }
 
 
+def get_dimensions(fmt: str):
+    if fmt == "horizontal_16_9":
+        # Generate crisp 16:9 image then render 1080p widescreen
+        return 1280, 720, 1920, 1080, 45
+    # Vertical 9:16 for Shorts / Reels: generate 768x1344, output 1080x1920, higher marginV to clear UI buttons
+    return 768, 1344, 1080, 1920, 165
+
+
 def llm_text(prompt: str, max_tokens: int = 1200) -> str:
     resp = requests.post(
         f"{BASE_URL}/@cf/meta/llama-3.1-8b-instruct",
@@ -61,10 +70,10 @@ def prepare_narration_and_english_script(raw_script: str, lang: str):
     if lang == "en":
         return raw_script, raw_script
 
-    print(f"Preparing {lang_label} voiceover text and English subtitle reference...")
+    print(f"Preparing {lang_label} voiceover and English subtitle script...")
     narration = llm_text(
-        f"Translate or adapt the following kids story into natural, friendly, expressive {lang_label} "
-        f"for a children's voiceover narrator. Return ONLY the {lang_label} narration text with no notes:\n\n{raw_script}",
+        f"Translate or adapt the following kids story into natural, expressive, kid-friendly {lang_label} "
+        f"for a storyteller voiceover. Return ONLY the {lang_label} narration text with no notes:\n\n{raw_script}",
         max_tokens=1500,
     ) or raw_script
 
@@ -97,11 +106,10 @@ def format_srt_time(seconds: float) -> str:
 
 def build_english_subtitles(audio_path: str, lang: str, english_ref_text: str, duration_sec: float, srt_path: str):
     print("Generating English-only subtitles...")
-    with open(audio_path, "rb") as f:
-        audio_bytes = f.read()
-
     english_words = []
     if lang == "en":
+        with open(audio_path, "rb") as f:
+            audio_bytes = f.read()
         resp = requests.post(
             f"{BASE_URL}/@cf/openai/whisper",
             headers={
@@ -131,10 +139,7 @@ def build_english_subtitles(audio_path: str, lang: str, english_ref_text: str, d
             f.write("\n".join(srt_lines))
         return
 
-    # Timed English subtitle fallback (ensures English subtitles even for non-English voiceovers)
-    words = [w for w in re.split(r"\s+", english_ref_text.strip()) if w]
-    if not words:
-        words = ["Story", "time!"]
+    words = [w for w in re.split(r"\s+", english_ref_text.strip()) if w] or ["Story", "time!"]
     chunks = [" ".join(words[i : i + 4]) for i in range(0, len(words), 4)]
     step = duration_sec / max(1, len(chunks))
     srt_lines = []
@@ -147,9 +152,7 @@ def build_english_subtitles(audio_path: str, lang: str, english_ref_text: str, d
 
 
 def fallback_chunks(script: str, count: int):
-    parts = [s.strip() for s in re.split(r"[.!?।|,\n]+", script) if s.strip()]
-    if not parts:
-        return ["wide shot in a colorful magical setting"] * count
+    parts = [s.strip() for s in re.split(r"[.!?।|,\n]+", script) if s.strip()] or ["colorful 3D kids adventure"]
     chunk_size = max(1, math.ceil(len(parts) / count))
     chunks = [" ".join(parts[i : i + chunk_size]) for i in range(0, len(parts), chunk_size)]
     while len(chunks) < count:
@@ -157,19 +160,20 @@ def fallback_chunks(script: str, count: int):
     return chunks[:count]
 
 
-def plan_scenes_with_ai(english_script: str, character_desc: str, num_scenes: int):
-    print(f"Planning {num_scenes} dynamic character & camera scenes...")
+def plan_scenes_with_ai(english_script: str, character_desc: str, num_scenes: int, fmt: str):
+    aspect_hint = "vertical 9:16 portrait framing" if fmt == "vertical_9_16" else "widescreen 16:9 cinematic framing"
+    print(f"Planning {num_scenes} dynamic scenes ({aspect_hint})...")
     prompt = (
-        "You are an animation director for a kids 3D animated story. "
-        f"Main cast/character reference: {character_desc}. "
-        f"Break the story below into exactly {num_scenes} sequential visual shot descriptions IN ENGLISH "
-        "that follow the plot, character shifting/movement, expressions, and speaking/reaction beats.\n"
-        "Return ONLY a valid JSON array of English strings (length "
-        f"{num_scenes}). No markdown, no extra text.\n\n"
+        "You are a retention-focused animation director for a kids 3D animated channel. "
+        f"Main character cast: {character_desc}. Framing: {aspect_hint}. "
+        f"Break the story into {num_scenes} sequential visual shots IN ENGLISH. "
+        "Make Shot 1 an eye-catching hook, vary camera distance (close-up expression vs. wide scene shift), "
+        "and show clear character movement/shifting and speaking/reaction beats without repeating the exact same pose twice.\n"
+        f"Return ONLY a valid JSON array of {num_scenes} English strings. No markdown, no extra text.\n\n"
         f"Story:\n{english_script}"
     )
     try:
-        raw = llm_text(prompt, max_tokens=900)
+        raw = llm_text(prompt, max_tokens=1000)
         match = re.search(r"\[[\s\S]*\]", raw)
         if match:
             scenes = json.loads(match.group(0))
@@ -180,12 +184,30 @@ def plan_scenes_with_ai(english_script: str, character_desc: str, num_scenes: in
     return fallback_chunks(english_script, num_scenes)
 
 
-def generate_image(prompt: str, out_path: str):
-    print(f"Generating scene image: {prompt[:70]}...")
+def save_metadata(english_script: str, fmt: str, lang: str, out_path: str):
+    print("Generating social post titles, description, and hashtags...")
+    format_label = "Shorts / Reels (9:16)" if fmt == "vertical_9_16" else "Long-Form Video (16:9)"
+    lang_label = LANG_NAMES.get(lang, "English")
+    try:
+        meta = llm_text(
+            f"Create 3 catchy, kid-friendly titles, a 2-sentence description, and 8 relevant hashtags "
+            f"for a {format_label} kids 3D story narrated in {lang_label} with English subtitles.\n"
+            f"Story:\n{english_script[:1000]}",
+            max_tokens=400,
+        )
+    except Exception:
+        meta = "Title: Magical Kids 3D Story\n#KidsStories #3DAnimation #Shorts"
+
+    with open(out_path, "w", encoding="utf-8") as f:
+        f.write(f"Format: {format_label}\nVoice Language: {lang_label}\nSubtitles: English\n\n{meta}\n")
+
+
+def generate_image(prompt: str, width: int, height: int, out_path: str):
+    print(f"Generating scene ({width}x{height}): {prompt[:65]}...")
     resp = requests.post(
         f"{BASE_URL}/@cf/black-forest-labs/flux-1-schnell",
         headers=HEADERS,
-        json={"prompt": prompt, "steps": 4},
+        json={"prompt": prompt, "width": width, "height": height, "steps": 4},
         timeout=120,
     )
     resp.raise_for_status()
@@ -194,17 +216,17 @@ def generate_image(prompt: str, out_path: str):
         f.write(base64.b64decode(img_b64))
 
 
-def motion_filter(scene_idx: int, frames: int) -> str:
+def motion_filter(scene_idx: int, frames: int, out_w: int, out_h: int) -> str:
     mode = scene_idx % 4
-    base = "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,"
+    base = f"scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h},"
     if mode == 0:
-        zp = f"zoompan=z='min(zoom+0.0012,1.22)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1920x1080:fps=25"
+        zp = f"zoompan=z='min(zoom+0.0012,1.22)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={out_w}x{out_h}:fps=25"
     elif mode == 1:
-        zp = f"zoompan=z='if(eq(on,1),1.20,max(zoom-0.0012,1.0))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s=1920x1080:fps=25"
+        zp = f"zoompan=z='if(eq(on,1),1.20,max(zoom-0.0012,1.0))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={out_w}x{out_h}:fps=25"
     elif mode == 2:
-        zp = f"zoompan=z='1.15':x='min((iw-iw/zoom)*(on/{max(1, frames)}),iw-iw/zoom)':y='ih/2-(ih/zoom/2)':d={frames}:s=1920x1080:fps=25"
+        zp = f"zoompan=z='1.15':x='min((iw-iw/zoom)*(on/{max(1, frames)}),iw-iw/zoom)':y='ih/2-(ih/zoom/2)':d={frames}:s={out_w}x{out_h}:fps=25"
     else:
-        zp = f"zoompan=z='1.15':x='max((iw-iw/zoom)*(1-(on/{max(1, frames)})),0)':y='ih/2-(ih/zoom/2)':d={frames}:s=1920x1080:fps=25"
+        zp = f"zoompan=z='1.15':x='max((iw-iw/zoom)*(1-(on/{max(1, frames)})),0)':y='ih/2-(ih/zoom/2)':d={frames}:s={out_w}x{out_h}:fps=25"
     return base + zp
 
 
@@ -212,9 +234,13 @@ def main():
     os.makedirs("build", exist_ok=True)
     audio_path = "build/voiceover.mp3"
     srt_path = "build/captions.srt"
+    meta_path = "build/metadata.txt"
+
+    img_w, img_h, out_w, out_h, margin_v = get_dimensions(FORMAT_MODE)
 
     narration_text, english_ref_text = prepare_narration_and_english_script(SCRIPT_TEXT, LANGUAGE)
     generate_audio(narration_text, LANGUAGE, audio_path)
+    save_metadata(english_ref_text, FORMAT_MODE, LANGUAGE, meta_path)
 
     probe = subprocess.check_output([
         "ffprobe", "-v", "error", "-show_entries", "format=duration",
@@ -226,7 +252,7 @@ def main():
 
     num_scenes = max(1, math.ceil(actual_duration / SCENE_SEC))
     per_scene_dur = actual_duration / num_scenes
-    scene_directions = plan_scenes_with_ai(english_ref_text, CHARACTER_DESC, num_scenes)
+    scene_directions = plan_scenes_with_ai(english_ref_text, CHARACTER_DESC, num_scenes, FORMAT_MODE)
 
     clip_paths = []
     for idx, direction in enumerate(scene_directions):
@@ -238,12 +264,12 @@ def main():
             "Expressive character acting, dynamic shifting pose, rich saturated colors, "
             "soft cinematic 3D studio lighting, kid-friendly, no text or watermarks."
         )
-        generate_image(visual_prompt, img_file)
+        generate_image(visual_prompt, img_file, img_w, img_h)
 
         frames = max(25, int(per_scene_dur * 25))
         subprocess.run([
             "ffmpeg", "-y", "-loop", "1", "-i", img_file,
-            "-vf", motion_filter(idx, frames),
+            "-vf", motion_filter(idx, frames, out_w, out_h),
             "-t", f"{per_scene_dur:.2f}",
             "-c:v", "libx264", "-pix_fmt", "yuv420p", clip_file,
         ], check=True)
@@ -255,10 +281,11 @@ def main():
             f.write(f"file '{os.path.abspath(cp)}'\n")
 
     print("Stitching video and burning English white-on-black subtitles...")
+    font_size = 20 if FORMAT_MODE == "vertical_9_16" else 22
     subtitle_style = (
-        "FontName=DejaVu Sans,FontSize=22,Bold=1,"
-        "PrimaryColour=&H00FFFFFF,BackColour=&H80000000,"
-        "BorderStyle=3,Outline=1,Shadow=0,Alignment=2,MarginV=45"
+        f"FontName=DejaVu Sans,FontSize={font_size},Bold=1,"
+        f"PrimaryColour=&H00FFFFFF,BackColour=&H80000000,"
+        f"BorderStyle=3,Outline=1,Shadow=0,Alignment=2,MarginV={margin_v}"
     )
     subprocess.run([
         "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list,
@@ -267,7 +294,7 @@ def main():
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest",
         "final_video.mp4",
     ], check=True)
-    print("Done! Video created with chosen voice language and English subtitles.")
+    print("Done! final_video.mp4 and build/metadata.txt ready.")
 
 
 if __name__ == "__main__":
