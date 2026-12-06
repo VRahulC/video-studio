@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Zero-GPU 3–5 Min Video Studio</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 32px auto; padding: 0 16px; background: #0f172a; color: #f8fafc; }
+    label { display: block; margin-top: 14px; font-weight: 600; }
+    input, textarea, button { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #f8fafc; font-size: 15px; }
+    button { background: #16a34a; border: none; font-weight: 700; cursor: pointer; margin-top: 18px; }
+    pre { margin-top: 16px; padding: 14px; border-radius: 8px; background: #020617; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h2>3–5 Minute YouTube Video Generator</h2>
+
+  <label>GitHub Username / Repo (e.g., ravi-video-studio/video-studio)</label>
+  <input id="repo" placeholder="your-username/video-studio" />
+
+  <label>GitHub Fine-Grained Token (stays in your browser only)</label>
+  <input id="ghToken" type="password" placeholder="github_pat_..." />
+
+  <label>Target Video Length in Seconds (180 = 3 min, 300 = 5 min)</label>
+  <input id="duration" type="number" value="240" min="60" max="360" />
+
+  <label>Seconds per Scene Image (15s = ~16 images for a 4-min video)</label>
+  <input id="sceneSec" type="number" value="15" min="8" max="30" />
+
+  <label>Your Video Script (Aim for ~450–700 words for a 3–5 minute voiceover)</label>
+  <textarea id="script" rows="8" placeholder="Paste your narration script here..."></textarea>
+
+  <button onclick="triggerBuild()">Start Cloud Video Build</button>
+  <pre id="status">Ready.</pre>
+
+  <script>
+    async function triggerBuild() {
+      const repo = document.getElementById("repo").value.trim();
+      const token = document.getElementById("ghToken").value.trim();
+      const duration = Number(document.getElementById("duration").value) || 240;
+      const sceneSec = Number(document.getElementById("sceneSec").value) || 15;
+      const script = document.getElementById("script").value.trim();
+      const status = document.getElementById("status");
+
+      if (!repo || !token || !script) {
+        status.textContent = "Please fill in your repo name, GitHub token, and script.";
+        return;
+      }
+
+      status.textContent = "Sending build request to GitHub Actions...";
+      const res = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/render-video.yml/dispatches`, {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${token}`,
+          "Accept": "application/vnd.github+json"
+        },
+        body: JSON.stringify({
+          ref: "main",
+          inputs: {
+            duration_sec: String(duration),
+            scene_sec: String(sceneSec),
+            script_text: script
+          }
+        })
+      });
+
+      status.textContent = res.status === 204
+        ? "Build started! Go to your GitHub repository -> Actions tab -> click the running job -> download 'youtube-video' when the green checkmark appears."
+        : `Error (${res.status}): Double-check your username/repo spelling and token permissions.`;
+    }
+  </script>
+</body>
+</html>
