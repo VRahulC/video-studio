@@ -9,6 +9,7 @@
     label { display: block; margin-top: 14px; font-weight: 600; }
     input, textarea, button { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #f8fafc; font-size: 15px; }
     button { background: #f59e0b; color: #0f172a; border: none; font-weight: 800; cursor: pointer; margin-top: 18px; }
+    .clear-btn { background: #334155; color: #f8fafc; font-weight: 600; margin-top: 10px; padding: 8px; font-size: 13px; }
     pre { margin-top: 16px; padding: 14px; border-radius: 8px; background: #020617; white-space: pre-wrap; }
   </style>
 </head>
@@ -18,8 +19,8 @@
   <label>GitHub Username / Repo</label>
   <input id="repo" placeholder="VRahulC/video-studio" />
 
-  <label>GitHub Fine-Grained Token</label>
-  <input id="ghToken" type="password" placeholder="github_pat_..." />
+  <label>GitHub Fine-Grained Token (hidden with dots &amp; saved locally)</label>
+  <input id="ghToken" type="password" placeholder="Enter token once to save..." autocomplete="off" />
 
   <label>Main Character Description (Keeps your hero looking consistent)</label>
   <input id="character" value="a cute curious 6-year-old boy named Leo with big expressive eyes, a red cap, and a bright yellow hoodie" />
@@ -34,12 +35,50 @@
   <textarea id="script" rows="7" placeholder="Write your fun kids story here..."></textarea>
 
   <button onclick="triggerBuild()">Generate Kids Animated Story</button>
+  <button class="clear-btn" type="button" onclick="clearSavedCredentials()">Clear Saved Repo &amp; Token</button>
   <pre id="status">Ready.</pre>
 
   <script>
+    const repoInput = document.getElementById("repo");
+    const tokenInput = document.getElementById("ghToken");
+
+    function refreshTokenUi() {
+      const hasSavedToken = Boolean(localStorage.getItem("vs_gh_token"));
+      tokenInput.value = "";
+      tokenInput.placeholder = hasSavedToken
+        ? "•••••••••••••• (Saved — leave blank to use saved token)"
+        : "Enter token once to save...";
+    }
+
+    window.addEventListener("DOMContentLoaded", () => {
+      const savedRepo = localStorage.getItem("vs_repo");
+      if (savedRepo) repoInput.value = savedRepo;
+      refreshTokenUi();
+    });
+
+    tokenInput.addEventListener("input", () => {
+      const typed = tokenInput.value.trim();
+      if (typed) {
+        localStorage.setItem("vs_gh_token", typed);
+      }
+    });
+
+    function clearSavedCredentials() {
+      localStorage.removeItem("vs_repo");
+      localStorage.removeItem("vs_gh_token");
+      repoInput.value = "";
+      refreshTokenUi();
+      document.getElementById("status").textContent = "Cleared saved repo and token from this browser.";
+    }
+
     async function triggerBuild() {
-      const repo = document.getElementById("repo").value.trim();
-      const token = document.getElementById("ghToken").value.trim();
+      const repo = repoInput.value.trim();
+      const typedToken = tokenInput.value.trim();
+      if (typedToken) {
+        localStorage.setItem("vs_gh_token", typedToken);
+      }
+      const token = localStorage.getItem("vs_gh_token") || "";
+
       const character = document.getElementById("character").value.trim();
       const duration = Number(document.getElementById("duration").value) || 60;
       const sceneSec = Number(document.getElementById("sceneSec").value) || 5;
@@ -50,6 +89,9 @@
         status.textContent = "Please fill in your repo name, GitHub token, and story script.";
         return;
       }
+
+      localStorage.setItem("vs_repo", repo);
+      refreshTokenUi();
 
       status.textContent = "Sending kids story build to GitHub Actions...";
       const res = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/render-video.yml/dispatches`, {
