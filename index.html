@@ -7,7 +7,7 @@
   <style>
     body { font-family: system-ui, sans-serif; max-width: 720px; margin: 32px auto; padding: 0 16px; background: #0f172a; color: #f8fafc; }
     label { display: block; margin-top: 14px; font-weight: 600; }
-    input, textarea, button { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #f8fafc; font-size: 15px; }
+    input, select, textarea, button { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #1e293b; color: #f8fafc; font-size: 15px; }
     button { background: #f59e0b; color: #0f172a; border: none; font-weight: 800; cursor: pointer; margin-top: 18px; }
     .clear-btn { background: #334155; color: #f8fafc; font-weight: 600; margin-top: 10px; padding: 8px; font-size: 13px; }
     pre { margin-top: 16px; padding: 14px; border-radius: 8px; background: #020617; white-space: pre-wrap; }
@@ -21,6 +21,19 @@
 
   <label>GitHub Fine-Grained Token (hidden with dots &amp; saved locally)</label>
   <input id="ghToken" type="password" placeholder="Enter token once to save..." autocomplete="off" />
+
+  <label>Story Voice Language (Subtitles stay in English)</label>
+  <select id="language">
+    <option value="en">English (India)</option>
+    <option value="hi">Hindi (हिन्दी)</option>
+    <option value="ta">Tamil (தமிழ்)</option>
+    <option value="te">Telugu (తెలుగు)</option>
+    <option value="kn">Kannada (ಕನ್ನಡ)</option>
+    <option value="ml">Malayalam (മലയാളം)</option>
+    <option value="bn">Bengali (বাংলা)</option>
+    <option value="mr">Marathi (मराठी)</option>
+    <option value="gu">Gujarati (ગુજરાતી)</option>
+  </select>
 
   <label>Main Character Description (Keeps your hero looking consistent)</label>
   <input id="character" value="a cute curious 6-year-old boy named Leo with big expressive eyes, a red cap, and a bright yellow hoodie" />
@@ -41,6 +54,7 @@
   <script>
     const repoInput = document.getElementById("repo");
     const tokenInput = document.getElementById("ghToken");
+    const langSelect = document.getElementById("language");
 
     function refreshTokenUi() {
       const hasSavedToken = Boolean(localStorage.getItem("vs_gh_token"));
@@ -52,7 +66,9 @@
 
     window.addEventListener("DOMContentLoaded", () => {
       const savedRepo = localStorage.getItem("vs_repo");
+      const savedLang = localStorage.getItem("vs_lang");
       if (savedRepo) repoInput.value = savedRepo;
+      if (savedLang) langSelect.value = savedLang;
       refreshTokenUi();
     });
 
@@ -63,12 +79,17 @@
       }
     });
 
+    langSelect.addEventListener("change", () => {
+      localStorage.setItem("vs_lang", langSelect.value);
+    });
+
     function clearSavedCredentials() {
       localStorage.removeItem("vs_repo");
       localStorage.removeItem("vs_gh_token");
+      localStorage.removeItem("vs_lang");
       repoInput.value = "";
       refreshTokenUi();
-      document.getElementById("status").textContent = "Cleared saved repo and token from this browser.";
+      document.getElementById("status").textContent = "Cleared saved settings from this browser.";
     }
 
     async function triggerBuild() {
@@ -78,7 +99,7 @@
         localStorage.setItem("vs_gh_token", typedToken);
       }
       const token = localStorage.getItem("vs_gh_token") || "";
-
+      const language = langSelect.value;
       const character = document.getElementById("character").value.trim();
       const duration = Number(document.getElementById("duration").value) || 60;
       const sceneSec = Number(document.getElementById("sceneSec").value) || 5;
@@ -91,6 +112,7 @@
       }
 
       localStorage.setItem("vs_repo", repo);
+      localStorage.setItem("vs_lang", language);
       refreshTokenUi();
 
       status.textContent = "Sending kids story build to GitHub Actions...";
@@ -105,6 +127,7 @@
           inputs: {
             duration_sec: String(duration),
             scene_sec: String(sceneSec),
+            language: language,
             character_desc: character,
             script_text: script
           }
