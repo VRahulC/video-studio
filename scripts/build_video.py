@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 import math
@@ -83,7 +84,7 @@ def llm_text(prompt: str, max_tokens: int = 1400) -> str:
             timeout=120,
         )
         if not resp.ok:
-            print(f"LLM HTTP {resp.status_code}: {resp.text[:200]}")
+            print(f"LLM HTTP {resp.status_code}: {resp.text[:250]}")
             return ""
         data = resp.json()
         result = data.get("result", {})
@@ -96,6 +97,7 @@ def llm_text(prompt: str, max_tokens: int = 1400) -> str:
 
 
 def polish_scripts_for_retention(raw_script: str, lang: str, duration_sec: int):
+    print("STEP 1: Preparing story scripts...")
     lang_label = LANG_NAMES.get(lang, "English")
     pacing_note = (
         "Keep it snappy with a 3-second hook, one easy-sounding yet zig-zag puzzled twist, and a quick question at the end."
@@ -131,30 +133,38 @@ def polish_scripts_for_retention(raw_script: str, lang: str, duration_sec: int):
     return narration_script, english_script
 
 
+async def _save_edge_tts_async(text: str, voice: str, out_path: str):
+    import edge_tts
+
+    communicate = edge_tts.Communicate(text, voice)
+    await communicate.save(out_path)
+
+
 def generate_audio(narration_text: str, lang: str, out_path: str):
+    print("STEP 2: Generating voiceover...")
     primary_voice = VOICE_MAP.get(lang, "en-IN-NeerjaNeural")
     fallback_voices = [primary_voice, "en-IN-NeerjaNeural", "en-US-AriaNeural"]
     seen = set()
+
     for voice in fallback_voices:
         if voice in seen:
             continue
         seen.add(voice)
-        print(f"Generating voiceover ({voice})...")
-        res = subprocess.run(
-            ["edge-tts", "--text", narration_text, "--voice", voice, "--write-media", out_path],
-            capture_output=True,
-            text=True,
-        )
-        if res.returncode == 0 and os.path.exists(out_path) and os.path.getsize(out_path) > 0:
-            return
-        print(f"edge-tts ({voice}) failed: {res.stderr.strip()[:200]}")
+        print(f"Trying voice ({voice})...")
+        try:
+            asyncio.run(_save_edge_tts_async(narration_text, voice, out_path))
+            if os.path.exists(out_path) and os.path.getsize(out_path) > 0:
+                print("Voiceover generated successfully.")
+                return
+        except Exception as exc:
+            print(f"Voice {voice} error: {exc}")
 
-    raise RuntimeError("All edge-tts voice attempts failed.")
+    raise RuntimeError("Could not generate voiceover audio with edge-tts.")
 
 
 def mix_background_music(voice_path: str, music_path: str, mixed_out_path: str):
+    print("STEP 3: Preparing final audio track...")
     if os.path.exists(music_path) and os.path.getsize(music_path) > 0:
-        print("Mixing soft background music under voiceover...")
         try:
             subprocess.run(
                 [
@@ -212,7 +222,7 @@ def format_srt_time(seconds: float) -> str:
 
 
 def build_english_subtitles(audio_path: str, lang: str, english_ref_text: str, duration_sec: float, srt_path: str):
-    print("Generating English-only subtitles...")
+    print("STEP 4: Generating English-only subtitles...")
     english_words = []
     if lang == "en":
         try:
@@ -236,7 +246,7 @@ def build_english_subtitles(audio_path: str, lang: str, english_ref_text: str, d
                         if isinstance(w, dict) and str(w.get("word", "")).strip()
                     ]
         except Exception as exc:
-            print(f"Whisper transcription skipped ({exc}), using timed English subtitles.")
+            print(f"Whisper skipped ({exc}), using timed English subtitles.")
 
     if english_words:
         srt_lines = []
@@ -278,8 +288,12 @@ def fallback_chunks(script: str, count: int):
 
 
 def plan_scenes_with_ai(english_script: str, character_desc: str, sidekick_desc: str, num_scenes: int, fmt: str):
-    aspect_hint = "vertical 9:16 portrait framing with generous headroom above characters" if fmt == "vertical_9_16" else "widescreen 16:9 cinematic framing with generous headroom"
-    print(f"Planning {num_scenes} high-retention scenes ({aspect_hint})...")
+    aspect_hint = (
+        "vertical 9:16 portrait framing with generous headroom above characters"
+        if fmt == "vertical_9_16"
+        else "widescreen 16:9 cinematic framing with generous headroom"
+    )
+    print(f"STEP 5: Planning {num_scenes} scenes ({aspect_hint})...")
     prompt = (
         "You are a top children's 3D animation director. "
         f"Main hero: {character_desc}. Sidekick/buddy: {sidekick_desc}. Framing: {aspect_hint}. "
@@ -307,7 +321,7 @@ def plan_scenes_with_ai(english_script: str, character_desc: str, sidekick_desc:
 
 
 def save_metadata(english_script: str, narration_script: str, fmt: str, lang: str, out_path: str):
-    print("Generating titles, description, comment prompt, tags, and thumbnail prompt...")
+    print("Generating metadata.txt...")
     format_label = "Shorts / Reels (9:16)" if fmt == "vertical_9_16" else "Long-Form Video (16:9)"
     lang_label = LANG_NAMES.get(lang, "English")
 
@@ -390,6 +404,7 @@ def main():
         english_script, CHARACTER_DESC, SIDEKICK_DESC, num_scenes, FORMAT_MODE
     )
 
+    print("STEP 6: Rendering 3D images and motion clips...")
     clip_paths = []
     for idx, direction in enumerate(scene_directions):
         img_file = f"build/scene_{idx:03d}.jpg"
@@ -420,7 +435,7 @@ def main():
         for cp in clip_paths:
             f.write(f"file '{os.path.abspath(cp)}'\n")
 
-    print("Stitching video and burning English white-on-black subtitles...")
+    print("STEP 7: Stitching video and burning English white-on-black subtitles...")
     subtitle_style = (
         f"FontName=DejaVu Sans,FontSize={font_size},Bold=1,"
         f"PrimaryColour=&H00FFFFFF,BackColour=&H80000000,"
