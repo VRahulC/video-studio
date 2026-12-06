@@ -22,6 +22,12 @@
   <label>GitHub Fine-Grained Token (hidden with dots &amp; saved locally)</label>
   <input id="ghToken" type="password" placeholder="Enter token once to save..." autocomplete="off" />
 
+  <label>Video Format (Shorts/Reels = 9:16, Long-Form = 16:9)</label>
+  <select id="format">
+    <option value="vertical_9_16">Vertical 9:16 (YouTube Shorts, IG Reels, FB Reels)</option>
+    <option value="horizontal_16_9">Horizontal 16:9 (YouTube 3–5 Min Videos)</option>
+  </select>
+
   <label>Story Voice Language (Subtitles stay in English)</label>
   <select id="language">
     <option value="en">English (India)</option>
@@ -38,14 +44,14 @@
   <label>Main Character Description (Keeps your hero looking consistent)</label>
   <input id="character" value="a cute curious 6-year-old boy named Leo with big expressive eyes, a red cap, and a bright yellow hoodie" />
 
-  <label>Target Video Length in Seconds (e.g., 60 for 1 min, 240 for 4 min)</label>
-  <input id="duration" type="number" value="60" min="20" max="360" />
+  <label>Target Video Length in Seconds (e.g., 45 for Short, 240 for 4 min)</label>
+  <input id="duration" type="number" value="45" min="15" max="360" />
 
   <label>Seconds per Scene Image (4–5 seconds keeps kids engaged)</label>
-  <input id="sceneSec" type="number" value="5" min="3" max="15" />
+  <input id="sceneSec" type="number" value="4" min="3" max="15" />
 
   <label>Kids Story Script</label>
-  <textarea id="script" rows="7" placeholder="Write your fun kids story here..."></textarea>
+  <textarea id="script" rows="7" placeholder="Start with a strong 3-second hook, then tell your story..."></textarea>
 
   <button onclick="triggerBuild()">Generate Kids Animated Story</button>
   <button class="clear-btn" type="button" onclick="clearSavedCredentials()">Clear Saved Repo &amp; Token</button>
@@ -55,6 +61,7 @@
     const repoInput = document.getElementById("repo");
     const tokenInput = document.getElementById("ghToken");
     const langSelect = document.getElementById("language");
+    const formatSelect = document.getElementById("format");
 
     function refreshTokenUi() {
       const hasSavedToken = Boolean(localStorage.getItem("vs_gh_token"));
@@ -67,8 +74,10 @@
     window.addEventListener("DOMContentLoaded", () => {
       const savedRepo = localStorage.getItem("vs_repo");
       const savedLang = localStorage.getItem("vs_lang");
+      const savedFormat = localStorage.getItem("vs_format");
       if (savedRepo) repoInput.value = savedRepo;
       if (savedLang) langSelect.value = savedLang;
+      if (savedFormat) formatSelect.value = savedFormat;
       refreshTokenUi();
     });
 
@@ -83,10 +92,15 @@
       localStorage.setItem("vs_lang", langSelect.value);
     });
 
+    formatSelect.addEventListener("change", () => {
+      localStorage.setItem("vs_format", formatSelect.value);
+    });
+
     function clearSavedCredentials() {
       localStorage.removeItem("vs_repo");
       localStorage.removeItem("vs_gh_token");
       localStorage.removeItem("vs_lang");
+      localStorage.removeItem("vs_format");
       repoInput.value = "";
       refreshTokenUi();
       document.getElementById("status").textContent = "Cleared saved settings from this browser.";
@@ -99,10 +113,11 @@
         localStorage.setItem("vs_gh_token", typedToken);
       }
       const token = localStorage.getItem("vs_gh_token") || "";
+      const format = formatSelect.value;
       const language = langSelect.value;
       const character = document.getElementById("character").value.trim();
-      const duration = Number(document.getElementById("duration").value) || 60;
-      const sceneSec = Number(document.getElementById("sceneSec").value) || 5;
+      const duration = Number(document.getElementById("duration").value) || 45;
+      const sceneSec = Number(document.getElementById("sceneSec").value) || 4;
       const script = document.getElementById("script").value.trim();
       const status = document.getElementById("status");
 
@@ -113,6 +128,7 @@
 
       localStorage.setItem("vs_repo", repo);
       localStorage.setItem("vs_lang", language);
+      localStorage.setItem("vs_format", format);
       refreshTokenUi();
 
       status.textContent = "Sending kids story build to GitHub Actions...";
@@ -127,6 +143,7 @@
           inputs: {
             duration_sec: String(duration),
             scene_sec: String(sceneSec),
+            format: format,
             language: language,
             character_desc: character,
             script_text: script
