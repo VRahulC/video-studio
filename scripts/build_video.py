@@ -36,8 +36,13 @@ def log(msg: str):
     print(msg, flush=True)
 
 
+log(
+    f"Config check: account_set={bool(ACCOUNT_ID)}, token_set={bool(API_TOKEN)}, "
+    f"format={FORMAT_MODE}, lang={LANGUAGE}, duration={DURATION_SEC}s, scene={SCENE_SEC}s"
+)
+
 if not ACCOUNT_ID or not API_TOKEN:
-    print("ERROR: Missing CF_ACCOUNT_ID or CF_API_TOKEN environment variables.", file=sys.stderr, flush=True)
+    print("ERROR: Missing CF_ACCOUNT_ID or CF_API_TOKEN.", file=sys.stderr, flush=True)
     sys.exit(1)
 
 
@@ -49,7 +54,6 @@ def clean_story_input(raw: str) -> str:
             "nights, clues lead to an old photo and a diary of family adventures. What treasure would "
             "you hope to find inside? Tell us in the comments!"
         )
-    # Remove emojis and decorative section headers while keeping story sentences
     no_emoji = re.sub(r"[\U00010000-\U0010ffff]", "", raw)
     lines = []
     for line in no_emoji.splitlines():
