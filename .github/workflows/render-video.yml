@@ -1,0 +1,40 @@
+name: Render 3-5 Min Video
+
+on:
+  workflow_dispatch:
+    inputs:
+      duration_sec:
+        description: "Target duration in seconds"
+        required: true
+        default: "240"
+      scene_sec:
+        description: "Seconds per image"
+        required: true
+        default: "15"
+      script_text:
+        description: "Video narration script"
+        required: true
+        default: "Welcome to our channel."
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install FFmpeg and Python requests
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          pip install requests
+      - name: Generate voice, scenes, and MP4
+        env:
+          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          DURATION_SEC: ${{ inputs.duration_sec }}
+          SCENE_SEC: ${{ inputs.scene_sec }}
+          SCRIPT_TEXT: ${{ inputs.script_text }}
+        run: python scripts/build_video.py
+      - name: Upload finished video
+        uses: actions/upload-artifact@v4
+        with:
+          name: youtube-video
+          path: final_video.mp4
