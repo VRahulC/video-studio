@@ -17,6 +17,10 @@ CHARACTER_DESC = os.environ.get(
     "CHARACTER_DESC",
     "a cute curious 6-year-old boy named Leo with big expressive eyes, a red cap, and a bright yellow hoodie",
 ).strip()
+SIDEKICK_DESC = os.environ.get(
+    "SIDEKICK_DESC",
+    "a tiny friendly baby bluebird with a bright orange beak and expressive eyes",
+).strip()
 
 HEADERS = {"Authorization": f"Bearer {API_TOKEN}"}
 BASE_URL = f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT_ID}/ai/run"
@@ -48,13 +52,11 @@ VOICE_MAP = {
 
 def get_dimensions(fmt: str):
     if fmt == "horizontal_16_9":
-        # Generate crisp 16:9 image then render 1080p widescreen
         return 1280, 720, 1920, 1080, 45
-    # Vertical 9:16 for Shorts / Reels: generate 768x1344, output 1080x1920, higher marginV to clear UI buttons
     return 768, 1344, 1080, 1920, 165
 
 
-def llm_text(prompt: str, max_tokens: int = 1200) -> str:
+def llm_text(prompt: str, max_tokens: int = 1400) -> str:
     resp = requests.post(
         f"{BASE_URL}/@cf/meta/llama-3.1-8b-instruct",
         headers=HEADERS,
@@ -65,25 +67,34 @@ def llm_text(prompt: str, max_tokens: int = 1200) -> str:
     return resp.json().get("result", {}).get("response", "").strip()
 
 
-def prepare_narration_and_english_script(raw_script: str, lang: str):
+def polish_scripts_for_retention(raw_script: str, lang: str, duration_sec: int):
+    """Creates a punchy spoken script in target language + clean English reference script."""
     lang_label = LANG_NAMES.get(lang, "English")
+    pacing_note = (
+        "Keep it super snappy with an immediate 3-second hook and playful rhythm."
+        if duration_sec <= 75
+        else "Build a clear story arc (Hook -> Fun Problem -> Twist/Discovery -> Warm Takeaway) with engaging dialogue beats."
+    )
+
+    english_script = llm_text(
+        "You are a top kids animation writer. Rewrite the story below into punchy, expressive, "
+        f"easy-to-follow spoken English for kids. {pacing_note} "
+        "Include occasional playful sound/action cues in words (like 'Whoosh!', 'Tap, tap!'). "
+        f"Return ONLY the English story text:\n\n{raw_script}",
+        max_tokens=1500,
+    ) or raw_script
+
     if lang == "en":
-        return raw_script, raw_script
+        return english_script, english_script
 
-    print(f"Preparing {lang_label} voiceover and English subtitle script...")
-    narration = llm_text(
-        f"Translate or adapt the following kids story into natural, expressive, kid-friendly {lang_label} "
-        f"for a storyteller voiceover. Return ONLY the {lang_label} narration text with no notes:\n\n{raw_script}",
-        max_tokens=1500,
+    narration_script = llm_text(
+        f"Translate and adapt this kids story into lively, natural, expressive {lang_label} "
+        f"for a children's voiceover narrator. Keep the excitement and kid-friendly tone. "
+        f"Return ONLY the {lang_label} text:\n\n{english_script}",
+        max_tokens=1600,
     ) or raw_script
 
-    english_ref = llm_text(
-        "Translate the following kids story accurately into clear, natural English for children's subtitles. "
-        f"Return ONLY the English text with no notes:\n\n{raw_script}",
-        max_tokens=1500,
-    ) or raw_script
-
-    return narration, english_ref
+    return narration_script, english_script
 
 
 def generate_audio(narration_text: str, lang: str, out_path: str):
@@ -91,6 +102,26 @@ def generate_audio(narration_text: str, lang: str, out_path: str):
     print(f"Generating voiceover ({voice})...")
     subprocess.run(
         ["edge-tts", "--text", narration_text, "--voice", voice, "--write-media", out_path],
+        check=True,
+    )
+
+
+def mix_background_music(voice_path: str, music_path: str, mixed_out_path: str):
+    if not os.path.exists(music_path):
+        os.replace(voice_path, mixed_out_path)
+        return
+    print("Mixing soft background music under voiceover...")
+    subprocess.run(
+        [
+            "ffmpeg", "-y",
+            "-i", voice_path,
+            "-stream_loop", "-1", "-i", music_path,
+            "-filter_complex",
+            "[1:a]volume=0.12,afade=t=in:st=0:d=1[bg];[0:a][bg]amix=inputs=2:duration=first:dropout_transition=2[aout]",
+            "-map", "[aout]",
+            "-c:a", "aac", "-b:a", "192k",
+            mixed_out_path,
+        ],
         check=True,
     )
 
@@ -160,20 +191,22 @@ def fallback_chunks(script: str, count: int):
     return chunks[:count]
 
 
-def plan_scenes_with_ai(english_script: str, character_desc: str, num_scenes: int, fmt: str):
+def plan_scenes_with_ai(english_script: str, character_desc: str, sidekick_desc: str, num_scenes: int, fmt: str):
     aspect_hint = "vertical 9:16 portrait framing" if fmt == "vertical_9_16" else "widescreen 16:9 cinematic framing"
-    print(f"Planning {num_scenes} dynamic scenes ({aspect_hint})...")
+    print(f"Planning {num_scenes} high-retention scenes ({aspect_hint})...")
     prompt = (
-        "You are a retention-focused animation director for a kids 3D animated channel. "
-        f"Main character cast: {character_desc}. Framing: {aspect_hint}. "
+        "You are a top children's 3D animation director competing with hits like Masha and the Bear and Cocomelon. "
+        f"Main hero: {character_desc}. Sidekick/buddy: {sidekick_desc}. Framing: {aspect_hint}. "
         f"Break the story into {num_scenes} sequential visual shots IN ENGLISH. "
-        "Make Shot 1 an eye-catching hook, vary camera distance (close-up expression vs. wide scene shift), "
-        "and show clear character movement/shifting and speaking/reaction beats without repeating the exact same pose twice.\n"
+        "Rules:\n"
+        "- Shot 1 must have a bold, surprising hook visual.\n"
+        "- Shift character positions, sidekick reactions, and camera angles (close-up emotion vs. wide adventure shot) every shot.\n"
+        "- Keep expressions lively and distinct from the previous shot.\n"
         f"Return ONLY a valid JSON array of {num_scenes} English strings. No markdown, no extra text.\n\n"
         f"Story:\n{english_script}"
     )
     try:
-        raw = llm_text(prompt, max_tokens=1000)
+        raw = llm_text(prompt, max_tokens=1100)
         match = re.search(r"\[[\s\S]*\]", raw)
         if match:
             scenes = json.loads(match.group(0))
@@ -184,22 +217,31 @@ def plan_scenes_with_ai(english_script: str, character_desc: str, num_scenes: in
     return fallback_chunks(english_script, num_scenes)
 
 
-def save_metadata(english_script: str, fmt: str, lang: str, out_path: str):
-    print("Generating social post titles, description, and hashtags...")
+def save_metadata(english_script: str, narration_script: str, fmt: str, lang: str, out_path: str):
+    print("Generating titles, description, tags, and thumbnail prompt...")
     format_label = "Shorts / Reels (9:16)" if fmt == "vertical_9_16" else "Long-Form Video (16:9)"
     lang_label = LANG_NAMES.get(lang, "English")
     try:
         meta = llm_text(
-            f"Create 3 catchy, kid-friendly titles, a 2-sentence description, and 8 relevant hashtags "
-            f"for a {format_label} kids 3D story narrated in {lang_label} with English subtitles.\n"
-            f"Story:\n{english_script[:1000]}",
-            max_tokens=400,
+            f"For a {format_label} kids 3D story narrated in {lang_label} with English subtitles, provide:\n"
+            "1) 4 high-CTR kid-friendly titles\n"
+            "2) A 2-line engaging description\n"
+            "3) 10 relevant hashtags\n"
+            "4) One vivid 3D thumbnail prompt with expressive faces and bright colors\n"
+            f"Story:\n{english_script[:1200]}",
+            max_tokens=500,
         )
     except Exception:
-        meta = "Title: Magical Kids 3D Story\n#KidsStories #3DAnimation #Shorts"
+        meta = "Titles: Magical 3D Kids Story!\n#KidsStories #3DAnimation #Shorts"
 
     with open(out_path, "w", encoding="utf-8") as f:
-        f.write(f"Format: {format_label}\nVoice Language: {lang_label}\nSubtitles: English\n\n{meta}\n")
+        f.write(
+            f"Format: {format_label}\n"
+            f"Voice Language: {lang_label}\n"
+            f"Subtitles: English\n\n"
+            f"{meta}\n\n"
+            f"--- SPOKEN NARRATION SCRIPT ---\n{narration_script}\n"
+        )
 
 
 def generate_image(prompt: str, width: int, height: int, out_path: str):
@@ -220,27 +262,30 @@ def motion_filter(scene_idx: int, frames: int, out_w: int, out_h: int) -> str:
     mode = scene_idx % 4
     base = f"scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h},"
     if mode == 0:
-        zp = f"zoompan=z='min(zoom+0.0012,1.22)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={out_w}x{out_h}:fps=25"
+        zp = f"zoompan=z='min(zoom+0.0014,1.24)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={out_w}x{out_h}:fps=25"
     elif mode == 1:
-        zp = f"zoompan=z='if(eq(on,1),1.20,max(zoom-0.0012,1.0))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={out_w}x{out_h}:fps=25"
+        zp = f"zoompan=z='if(eq(on,1),1.22,max(zoom-0.0014,1.0))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={out_w}x{out_h}:fps=25"
     elif mode == 2:
-        zp = f"zoompan=z='1.15':x='min((iw-iw/zoom)*(on/{max(1, frames)}),iw-iw/zoom)':y='ih/2-(ih/zoom/2)':d={frames}:s={out_w}x{out_h}:fps=25"
+        zp = f"zoompan=z='1.16':x='min((iw-iw/zoom)*(on/{max(1, frames)}),iw-iw/zoom)':y='ih/2-(ih/zoom/2)':d={frames}:s={out_w}x{out_h}:fps=25"
     else:
-        zp = f"zoompan=z='1.15':x='max((iw-iw/zoom)*(1-(on/{max(1, frames)})),0)':y='ih/2-(ih/zoom/2)':d={frames}:s={out_w}x{out_h}:fps=25"
+        zp = f"zoompan=z='1.16':x='max((iw-iw/zoom)*(1-(on/{max(1, frames)})),0)':y='ih/2-(ih/zoom/2)':d={frames}:s={out_w}x{out_h}:fps=25"
     return base + zp
 
 
 def main():
     os.makedirs("build", exist_ok=True)
-    audio_path = "build/voiceover.mp3"
+    raw_voice_path = "build/raw_voice.mp3"
+    audio_path = "build/voiceover.m4a"
     srt_path = "build/captions.srt"
     meta_path = "build/metadata.txt"
+    music_path = "assets/bg_music.mp3"
 
     img_w, img_h, out_w, out_h, margin_v = get_dimensions(FORMAT_MODE)
 
-    narration_text, english_ref_text = prepare_narration_and_english_script(SCRIPT_TEXT, LANGUAGE)
-    generate_audio(narration_text, LANGUAGE, audio_path)
-    save_metadata(english_ref_text, FORMAT_MODE, LANGUAGE, meta_path)
+    narration_script, english_script = polish_scripts_for_retention(SCRIPT_TEXT, LANGUAGE, DURATION_SEC)
+    generate_audio(narration_script, LANGUAGE, raw_voice_path)
+    mix_background_music(raw_voice_path, music_path, audio_path)
+    save_metadata(english_script, narration_script, FORMAT_MODE, LANGUAGE, meta_path)
 
     probe = subprocess.check_output([
         "ffprobe", "-v", "error", "-show_entries", "format=duration",
@@ -248,21 +293,21 @@ def main():
     ]).decode().strip()
     actual_duration = float(probe) if probe else float(DURATION_SEC)
 
-    build_english_subtitles(audio_path, LANGUAGE, english_ref_text, actual_duration, srt_path)
+    build_english_subtitles(audio_path, LANGUAGE, english_script, actual_duration, srt_path)
 
     num_scenes = max(1, math.ceil(actual_duration / SCENE_SEC))
     per_scene_dur = actual_duration / num_scenes
-    scene_directions = plan_scenes_with_ai(english_ref_text, CHARACTER_DESC, num_scenes, FORMAT_MODE)
+    scene_directions = plan_scenes_with_ai(english_script, CHARACTER_DESC, SIDEKICK_DESC, num_scenes, FORMAT_MODE)
 
     clip_paths = []
     for idx, direction in enumerate(scene_directions):
         img_file = f"build/scene_{idx:03d}.jpg"
         clip_file = f"build/clip_{idx:03d}.mp4"
         visual_prompt = (
-            f"3D Pixar and Disney animation movie still. Cast reference: {CHARACTER_DESC}. "
-            f"Action & camera: {direction}. "
-            "Expressive character acting, dynamic shifting pose, rich saturated colors, "
-            "soft cinematic 3D studio lighting, kid-friendly, no text or watermarks."
+            f"3D Pixar and Disney style kids animation still. Hero: {CHARACTER_DESC}. "
+            f"Sidekick: {SIDEKICK_DESC}. Shot action & camera: {direction}. "
+            "Expressive faces, lively character movement, bright cheerful colors, "
+            "soft 3D lighting, clean kid-friendly composition, no text or watermarks."
         )
         generate_image(visual_prompt, img_file, img_w, img_h)
 
@@ -294,7 +339,7 @@ def main():
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-shortest",
         "final_video.mp4",
     ], check=True)
-    print("Done! final_video.mp4 and build/metadata.txt ready.")
+    print("Done! final_video.mp4 and build/metadata.txt created.")
 
 
 if __name__ == "__main__":
