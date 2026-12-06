@@ -82,7 +82,9 @@ def llm_text(prompt: str, max_tokens: int = 1400) -> str:
             json={"prompt": prompt, "max_tokens": max_tokens},
             timeout=120,
         )
-        resp.raise_for_status()
+        if not resp.ok:
+            print(f"LLM HTTP {resp.status_code}: {resp.text[:200]}")
+            return ""
         data = resp.json()
         result = data.get("result", {})
         if isinstance(result, dict):
@@ -130,14 +132,24 @@ def polish_scripts_for_retention(raw_script: str, lang: str, duration_sec: int):
 
 
 def generate_audio(narration_text: str, lang: str, out_path: str):
-    voice = VOICE_MAP.get(lang, "en-IN-NeerjaNeural")
-    print(f"Generating voiceover ({voice})...")
-    subprocess.run(
-        ["edge-tts", "--text", narration_text, "--voice", voice, "--write-media", out_path],
-        check=True,
-    )
-    if not os.path.exists(out_path) or os.path.getsize(out_path) == 0:
-        raise RuntimeError("Generated voiceover audio file is empty.")
+    primary_voice = VOICE_MAP.get(lang, "en-IN-NeerjaNeural")
+    fallback_voices = [primary_voice, "en-IN-NeerjaNeural", "en-US-AriaNeural"]
+    seen = set()
+    for voice in fallback_voices:
+        if voice in seen:
+            continue
+        seen.add(voice)
+        print(f"Generating voiceover ({voice})...")
+        res = subprocess.run(
+            ["edge-tts", "--text", narration_text, "--voice", voice, "--write-media", out_path],
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode == 0 and os.path.exists(out_path) and os.path.getsize(out_path) > 0:
+            return
+        print(f"edge-tts ({voice}) failed: {res.stderr.strip()[:200]}")
+
+    raise RuntimeError("All edge-tts voice attempts failed.")
 
 
 def mix_background_music(voice_path: str, music_path: str, mixed_out_path: str):
@@ -334,11 +346,12 @@ def generate_image(prompt: str, out_w: int, out_h: int, out_path: str):
         json={"prompt": prompt, "steps": 4},
         timeout=120,
     )
-    resp.raise_for_status()
+    if not resp.ok:
+        raise RuntimeError(f"flux-1-schnell HTTP {resp.status_code}: {resp.text[:300]}")
     data = resp.json()
     img_b64 = data.get("result", {}).get("image")
     if not img_b64:
-        raise RuntimeError("No image returned by flux-1-schnell.")
+        raise RuntimeError(f"No image returned by flux-1-schnell: {str(data)[:200]}")
     with open(out_path, "wb") as f:
         f.write(base64.b64decode(img_b64))
 
