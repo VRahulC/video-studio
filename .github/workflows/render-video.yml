@@ -1,50 +1,71 @@
-name: Render 3-5 Min Video
+name: Render Kids 3D Story Video
 
 on:
   workflow_dispatch:
     inputs:
+      cf_account_id:
+        description: "Cloudflare Account ID"
+        required: false
+        default: ""
+      cf_api_token:
+        description: "Cloudflare API Token"
+        required: false
+        default: ""
       duration_sec:
         description: "Target duration in seconds"
-        required: true
+        required: false
         default: "45"
       scene_sec:
-        description: "Seconds per image"
-        required: true
-        default: "4"
+        description: "Seconds per scene"
+        required: false
+        default: "5"
       format:
         description: "vertical_9_16 or horizontal_16_9"
-        required: true
+        required: false
         default: "vertical_9_16"
       language:
-        description: "Voice language (en, hi, ta, te, kn, ml, bn, mr, gu) - Subtitles stay English"
-        required: true
+        description: "en, hi, ta, te, kn, ml, bn, mr, gu"
+        required: false
         default: "en"
       character_desc:
         description: "Main animated hero look"
-        required: true
+        required: false
         default: "a cute cheerful 6-year-old boy named Leo with big expressive eyes, a red cap, and a bright yellow hoodie"
       sidekick_desc:
         description: "Sidekick or funny companion look"
-        required: true
+        required: false
         default: "a tiny friendly baby bluebird with a bright orange beak and expressive eyes"
       script_text:
         description: "Kids story script"
-        required: true
-        default: "Once upon a time..."
+        required: false
+        default: ""
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Install FFmpeg, fonts, and Python packages
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install system tools and fonts
         run: |
-          sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-core
+          sudo apt-get update -y
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+
+      - name: Install Python packages
+        run: |
+          pip install --upgrade pip
           pip install requests edge-tts
-      - name: Generate voice, English subtitles, scenes, metadata, and MP4
+
+      - name: Render video
         env:
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+          CF_ACCOUNT_ID: ${{ inputs.cf_account_id || secrets.CF_ACCOUNT_ID }}
+          CF_API_TOKEN: ${{ inputs.cf_api_token || secrets.CF_API_TOKEN }}
           DURATION_SEC: ${{ inputs.duration_sec }}
           SCENE_SEC: ${{ inputs.scene_sec }}
           FORMAT: ${{ inputs.format }}
@@ -52,11 +73,15 @@ jobs:
           CHARACTER_DESC: ${{ inputs.character_desc }}
           SIDEKICK_DESC: ${{ inputs.sidekick_desc }}
           SCRIPT_TEXT: ${{ inputs.script_text }}
-        run: python scripts/build_video.py
-      - name: Upload finished video and metadata
-        uses: actions/upload-artifact@v5
+        run: |
+          python -u scripts/build_video.py
+
+      - name: Upload video and metadata artifact
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: youtube-video
+          name: kids-story-video-output
           path: |
             final_video.mp4
             build/metadata.txt
+          if-no-files-found: ignore
