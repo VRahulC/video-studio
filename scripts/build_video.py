@@ -7,6 +7,8 @@ import re
 import subprocess
 import sys
 import time
+import traceback
+import urllib.parse
 import requests
 
 ACCOUNT_ID = os.environ.get("CF_ACCOUNT_ID", "").strip()
@@ -193,7 +195,7 @@ def generate_audio(narration_text: str, lang: str, duration_sec: int, out_path: 
     log("edge-tts fallback: generating silent audio track so build completes.")
     subprocess.run(
         [
-            "ffmpeg", "-y",
+            "ffmpeg", "-y", "-loglevel", "error",
             "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono",
             "-t", str(duration_sec),
             "-c:a", "libmp3lame", "-b:a", "128k",
@@ -209,7 +211,7 @@ def mix_background_music(voice_path: str, music_path: str, mixed_out_path: str):
         try:
             subprocess.run(
                 [
-                    "ffmpeg", "-y",
+                    "ffmpeg", "-y", "-loglevel", "error",
                     "-i", voice_path,
                     "-stream_loop", "-1", "-i", music_path,
                     "-filter_complex",
@@ -226,7 +228,7 @@ def mix_background_music(voice_path: str, music_path: str, mixed_out_path: str):
             log(f"Background music mix skipped ({exc}), using voiceover directly.")
 
     subprocess.run(
-        ["ffmpeg", "-y", "-i", voice_path, "-c:a", "aac", "-b:a", "192k", mixed_out_path],
+        ["ffmpeg", "-y", "-loglevel", "error", "-i", voice_path, "-c:a", "aac", "-b:a", "192k", mixed_out_path],
         check=True,
     )
 
@@ -394,6 +396,23 @@ def save_metadata(english_script: str, narration_script: str, fmt: str, lang: st
         )
 
 
+def try_pollinations_image(prompt: str, out_w: int, out_h: int, seed: int, out_path: str) -> bool:
+    try:
+        encoded = urllib.parse.quote(prompt[:420], safe="")
+        url = (
+            f"https://gen.pollinations.ai/image/{encoded}"
+            f"?model=flux&width={out_w}&height={out_h}&seed={seed}"
+        )
+        resp = requests.get(url, timeout=60)
+        if resp.ok and resp.content and len(resp.content) > 2000:
+            with open(out_path, "wb") as f:
+                f.write(resp.content)
+            return True
+    except Exception as exc:
+        log(f"Pollinations backup skipped: {exc}")
+    return False
+
+
 def create_fallback_scene_image(scene_idx: int, direction: str, out_w: int, out_h: int, out_path: str):
     palettes = [
         ("0x2b5876", "0x4e4376"),
@@ -417,21 +436,19 @@ def create_fallback_scene_image(scene_idx: int, direction: str, out_w: int, out_
     )
     subprocess.run(
         [
-            "ffmpeg", "-y",
+            "ffmpeg", "-y", "-loglevel", "error",
             "-f", "lavfi", "-i", f"color=c=black:s={out_w}x{out_h}:d=1",
             "-vf", vf,
             "-frames:v", "1",
             out_path,
         ],
         check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
     )
 
 
 def generate_image(scene_idx: int, direction: str, prompt: str, out_w: int, out_h: int, out_path: str):
     log(f"Generating scene {scene_idx + 1} for ({out_w}x{out_h}): {prompt[:65]}...")
-    backoffs = [8, 16, 24]
+    backoffs = [6, 12]
     last_err = None
 
     for attempt in range(len(backoffs) + 1):
@@ -464,7 +481,12 @@ def generate_image(scene_idx: int, direction: str, prompt: str, out_w: int, out_
             if "429" not in str(exc) and attempt == 0:
                 break
 
-    log(f"flux-1-schnell unavailable ({last_err}); generating fallback scene card so build succeeds.")
+    log(f"Cloudflare image unavailable ({last_err}); trying backup image generator...")
+    if try_pollinations_image(prompt, out_w, out_h, seed=1000 + scene_idx, out_path=out_path):
+        log(f"Backup image generated for scene {scene_idx + 1}.")
+        return
+
+    log(f"Using fallback scene card for scene {scene_idx + 1}.")
     create_fallback_scene_image(scene_idx, direction, out_w, out_h, out_path)
 
 
@@ -519,7 +541,8 @@ def main():
         frames = max(25, int(round(per_scene_dur * 25)))
         subprocess.run(
             [
-                "ffmpeg", "-y", "-loop", "1", "-i", img_file,
+                "ffmpeg", "-y", "-loglevel", "error",
+                "-loop", "1", "-i", img_file,
                 "-vf", motion_filter(idx, frames, out_w, out_h),
                 "-t", f"{per_scene_dur:.2f}",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", clip_file,
@@ -541,7 +564,8 @@ def main():
     )
     subprocess.run(
         [
-            "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list,
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-f", "concat", "-safe", "0", "-i", concat_list,
             "-i", audio_path,
             "-vf", f"subtitles=build/captions.srt:force_style='{subtitle_style}'",
             "-c:v", "libx264", "-pix_fmt", "yuv420p",
@@ -554,4 +578,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        traceback.print_exc()
+        sys.exit(1)
